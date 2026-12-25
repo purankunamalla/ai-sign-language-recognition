@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Robotics AI Studio</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101827;color:#e6edf8;font:16px system-ui}main{max-width:1000px;margin:auto;padding:26px}h1{margin:6px 0 12px}p{color:#b6c6d9}section{background:#1d2b40;border:1px solid #30435c;border-radius:15px;padding:20px;margin:18px 0}.tag{color:#75dfc6;font-size:12px;letter-spacing:2px}button,.upload{background:#75dfc6;color:#122538;border:0;border-radius:8px;padding:10px 15px;font:600 15px system-ui;cursor:pointer;display:inline-block;margin:4px}button:disabled{opacity:.5;cursor:default}input[type=file]{display:none}.screen{background:#0a1220;border-radius:10px;min-height:220px;display:grid;place-items:center;overflow:hidden}.screen img,.screen video{width:100%;max-height:540px;object-fit:contain}.screen video{display:none}.stats{display:flex;gap:12px;flex-wrap:wrap}.stat{flex:1;background:#142238;border-radius:9px;padding:14px}.stat strong{display:block;font-size:24px;color:#75dfc6}.hidden{display:none!important}#status{color:#f3cb80}
+</style></head><body><main>
+<div class="tag">ROBOTICS AI / LOCAL WORKSPACE</div><h1 id="title">Loading project</h1>
+<p id="intro"></p>
+<section><h2>Input controls</h2>
+<button id="camera">Start camera</button><button id="stop">Stop</button>
+<label id="upload" class="upload hidden">Open road video<input id="file" type="file" accept="video/*"></label>
+<p id="status" role="status">Choose an input to begin.</p>
+<div class="screen"><span id="placeholder">Camera or video preview</span><video id="video" muted playsinline></video><img id="result" class="hidden" alt="Processed camera frame"></div>
+</section>
+<section><h2>Live results</h2><div class="stats" id="stats"></div></section>
+<section id="collect" class="hidden"><h2>Record gesture examples</h2>
+<p>Start the camera, hold a pose and press its label to save one example. Record at least 20 varied examples for each label.</p>
+<div id="keys"></div><p id="counts"></p>
+<p>Labels are custom static poses. This prototype cannot interpret complete sign languages or moving signs.</p></section>
+<canvas id="canvas" class="hidden"></canvas>
+<script>
+const $=id=>document.getElementById(id),video=$('video'),canvas=$('canvas'),ctx=canvas.getContext('2d');
+let mode='',active=false,stream=null,generation=0,busy=false,pending=null;
+function status(s){$('status').textContent=s}
+function counts(obj){$('counts').textContent=Object.entries(obj).map(([k,v])=>k+' · '+v).join('   |   ')}
+function stat(name,value){return '<div class="stat">'+name+'<strong>'+value+'</strong></div>'}
+function stop(){active=false;generation++;if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
+video.pause();video.srcObject=null;video.removeAttribute('src');video.load();$('result').classList.add('hidden');$('placeholder').classList.remove('hidden');status('Stopped.')}
+async function start(){active=true;let run=++generation;while(active&&run===generation){
+if(video.readyState>=2&&!busy){let label=pending;pending=null;await frame(label);}await new Promise(r=>setTimeout(r,180));}
+}
+async function frame(label){if(busy||video.readyState<2)return;busy=true;
+try{canvas.width=Math.min(video.videoWidth,800);canvas.height=Math.round(video.videoHeight*canvas.width/video.videoWidth);
+ctx.drawImage(video,0,0,canvas.width,canvas.height);
+let res=await fetch('/frame',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({image:canvas.toDataURL('image/jpeg',.82),label})});
+let data=await res.json();if(!res.ok)throw Error(data.error||'Processing failed');
+$('result').src=data.image;$('result').classList.remove('hidden');$('placeholder').classList.add('hidden');
+if(mode==='traffic')$('stats').innerHTML=stat('Vehicles',data.vehicles)+stat('Density',data.density);
+else{$('stats').innerHTML=stat('Gesture',data.prediction);counts(data.samples)}
+status(label?data.prediction:'Processing live input');
+}catch(e){status(e.message);active=false;generation++}finally{busy=false}}
+$('camera').onclick=async()=>{stop();try{stream=await navigator.mediaDevices.getUserMedia({video:true,audio:false});video.srcObject=stream;await video.play();start()}catch(e){status('Camera unavailable: '+e.message)}};
+$('stop').onclick=stop;
+$('file').onchange=async e=>{let f=e.target.files[0];if(!f)return;stop();video.src=URL.createObjectURL(f);video.loop=true;await video.play();start()};
+fetch('/config').then(r=>r.json()).then(c=>{mode=c.mode;
+if(mode==='traffic'){$('title').textContent='Real-Time Traffic Intelligence';$('intro').textContent='Detect vehicles and estimate traffic density from a camera or road video.';$('upload').classList.remove('hidden');$('stats').innerHTML=stat('Vehicles','—')+stat('Density','—')}
+else{$('title').textContent='AI-Based Sign Language Recognition';$('intro').textContent='Record static hand poses and recognize the closest saved example.';$('collect').classList.remove('hidden');counts(c.samples);$('stats').innerHTML=stat('Gesture','—');
+for(let l of 'ABCDE'){let b=document.createElement('button');b.textContent='Save '+l;b.onclick=()=>{if(!active){status('Start the camera first.');return}pending=l;status('Saving next frame for '+l)};$('keys').appendChild(b)}}}).catch(()=>status('Cannot connect to the local server.'));
+</script></main></body></html>
